@@ -1,3 +1,5 @@
+// ** Constructor, sync, frombytes
+
 package edu.berkeley.cs186.database.index;
 
 import edu.berkeley.cs186.database.common.Buffer;
@@ -148,7 +150,7 @@ class LeafNode extends BPlusNode {
     public LeafNode get(DataBox key) {
         // TODO(proj2): implement
 
-        return null;
+        return this;
     }
 
     // See BPlusNode.getLeftmostLeaf.
@@ -156,15 +158,36 @@ class LeafNode extends BPlusNode {
     public LeafNode getLeftmostLeaf() {
         // TODO(proj2): implement
 
-        return null;
+        return this;
     }
 
     // See BPlusNode.put.
     @Override
     public Optional<Pair<DataBox, Long>> put(DataBox key, RecordId rid) {
         // TODO(proj2): implement
+        int order = this.metadata.getOrder();
+        int index = InnerNode.numLessThan(key, this.keys);
+        if (index < this.keys.size() && this.keys.get(index).compareTo(key) == 0) {
+            throw new BPlusTreeException("Key already exists in BPlusTree!");
+        }
+        this.keys.add(index, key);
+        this.rids.add(index, rid);
 
-        return Optional.empty();
+        if (this.keys.size() == 2 * order + 1) {
+            List<DataBox> newkeys = new ArrayList<>();
+            List<RecordId> newrids = new ArrayList<>();
+            for(int i = order; i < 2 * order + 1; i++) {
+                newkeys.add(this.keys.remove(order));
+                newrids.add(this.rids.remove(order));
+            }
+            LeafNode newLeaf = new LeafNode(this.metadata, this.bufferManager, newkeys, newrids, this.rightSibling, treeContext);
+            this.rightSibling = Optional.of(newLeaf.page.getPageNum());
+            sync();
+            return Optional.of(new Pair<>(newLeaf.keys.get(0), newLeaf.page.getPageNum()));
+        } else {
+            sync();
+            return Optional.empty();
+        }
     }
 
     // See BPlusNode.bulkLoad.
@@ -172,16 +195,40 @@ class LeafNode extends BPlusNode {
     public Optional<Pair<DataBox, Long>> bulkLoad(Iterator<Pair<DataBox, RecordId>> data,
             float fillFactor) {
         // TODO(proj2): implement
-
-        return Optional.empty();
+        int order = this.metadata.getOrder();
+        int total = (int) Math.ceil(fillFactor * 2 * order) + 1;
+        int counter = this.keys.size();
+        while (data.hasNext() && counter != total) {
+            Pair<DataBox, RecordId> pair = data.next();
+            this.keys.add(pair.getFirst());
+            this.rids.add(pair.getSecond());
+            counter++;
+        }
+        if (counter == total) {
+            List<DataBox> newkeys = new ArrayList<>();
+            List<RecordId> newrids = new ArrayList<>();
+            newkeys.add(this.keys.remove(total - 1));
+            newrids.add(this.rids.remove(total - 1));
+            LeafNode newLeaf = new LeafNode(this.metadata, this.bufferManager, newkeys, newrids, this.rightSibling, treeContext);
+            this.rightSibling = Optional.of(newLeaf.page.getPageNum());
+            sync();
+            return Optional.of(new Pair<>(newkeys.get(0), newLeaf.page.getPageNum()));
+        } else {
+            sync();
+            return Optional.empty();
+        }
     }
 
     // See BPlusNode.remove.
     @Override
     public void remove(DataBox key) {
         // TODO(proj2): implement
-
-        return;
+        int index = InnerNode.numLessThan(key, this.keys);
+        if (index < this.keys.size() && this.keys.get(index).compareTo(key) == 0) {
+            this.keys.remove(index);
+            this.rids.remove(index);
+            sync();
+        }
     }
 
     // Iterators ///////////////////////////////////////////////////////////////
@@ -226,7 +273,7 @@ class LeafNode extends BPlusNode {
     }
 
     /** Serializes this leaf to its page. */
-    private void sync() {
+    private void sync() { // **
         page.pin();
         try {
             Buffer b = page.getBuffer();
@@ -286,14 +333,14 @@ class LeafNode extends BPlusNode {
 
     // Pretty Printing /////////////////////////////////////////////////////////
     @Override
-    public String toString() {
+    public String toString() { // **
         String rightSibString = rightSibling.map(Object::toString).orElse("None");
         return String.format("LeafNode(pageNum=%s, keys=%s, rids=%s, rightSibling=%s)",
                 page.getPageNum(), keys, rids, rightSibString);
     }
 
     @Override
-    public String toSexp() {
+    public String toSexp() { // ** all from here
         List<String> ss = new ArrayList<>();
         for (int i = 0; i < keys.size(); ++i) {
             String key = keys.get(i).toString();
@@ -377,8 +424,28 @@ class LeafNode extends BPlusNode {
         // use the constructor that reuses an existing page instead of fetching a
         // brand new one.
 
-        return null;
+        Page page = bufferManager.fetchPage(treeContext, pageNum);
+        Buffer buf = page.getBuffer();
+
+        byte nodeType = buf.get();
+        assert(nodeType == (byte) 1);
+
+        List<DataBox> keys = new ArrayList<>();
+        List<RecordId> rids = new ArrayList<>();
+        long rightSibling = buf.getLong();
+        Optional<Long> rightSiblingOptional = rightSibling == -1 ? Optional.empty() : Optional.of(rightSibling);
+
+        int n = buf.getInt();
+        for (int i = 0; i < n; ++i) {
+            keys.add(DataBox.fromBytes(buf, metadata.getKeySchema()));
+            rids.add(new RecordId(buf.getLong(), buf.getShort()));
+        }
+        return new LeafNode(metadata, bufferManager, page, keys, rids, rightSiblingOptional, treeContext);
+
+//         return null;
     }
+
+    // to here
 
     // Builtins ////////////////////////////////////////////////////////////////
     @Override

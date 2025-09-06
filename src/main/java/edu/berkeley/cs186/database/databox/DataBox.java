@@ -2,6 +2,7 @@ package edu.berkeley.cs186.database.databox;
 
 import edu.berkeley.cs186.database.common.Buffer;
 
+import javax.xml.crypto.Data;
 import java.nio.charset.Charset;
 
 /**
@@ -144,4 +145,5 @@ public abstract class DataBox implements Comparable<DataBox> {
         if (o instanceof byte[]) return new ByteArrayDataBox((byte[]) o, ((byte[]) o).length);
         throw new IllegalArgumentException("Object was not a supported data type");
     }
+
 }

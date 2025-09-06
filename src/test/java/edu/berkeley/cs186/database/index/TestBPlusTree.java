@@ -136,6 +136,7 @@ public class TestBPlusTree {
         }
 
         tree.bulkLoad(data.iterator(), fillFactor);
+        tree.toDotPDFFile("./tree.pdf");
         //      (    4        7         10        _   )
         //       /       |         |         \
         // (1 2 3 _) (4 5 6 _) (7 8 9 _) (10 11 _ _)
@@ -484,5 +485,88 @@ public class TestBPlusTree {
         assertEquals(3, LeafNode.maxOrder(pageSizeInBytes, keySchema));
         assertEquals(3, InnerNode.maxOrder(pageSizeInBytes, keySchema));
         assertEquals(3, BPlusTree.maxOrder(pageSizeInBytes, keySchema));
+    }
+
+    @Test
+    public void testDeleteEverything() {
+        BPlusTree tree = getBPlusTree(Type.intType(), 2);
+        float fillFactor = 0.75f;
+        assertEquals("()", tree.toSexp());
+
+        List<Pair<DataBox, RecordId>> data = new ArrayList<>();
+        for (int i = 1; i <= 11; ++i) {
+            data.add(new Pair<>(new IntDataBox(i), new RecordId(i, (short) i)));
+        }
+
+        tree.bulkLoad(data.iterator(), fillFactor);
+        tree.toDotPDFFile("./tree.pdf");
+
+        for(int i = 1; i <= 11; i++) {
+            tree.remove(new IntDataBox(i));
+        }
+        assertEquals("(() 4 () 7 () 10 ())", tree.toSexp());
+        BPlusTree fromDisk = new BPlusTree(bufferManager, metadata, treeContext);
+        assertEquals(new ArrayList<>(), indexIteratorToList(fromDisk::scanAll));
+        Iterator<RecordId> iter = fromDisk.scanAll();
+        assert(!iter.hasNext());
+    }
+
+    @Test
+    public void testPutsAndScanAll() {
+        BPlusTree tree = getBPlusTree(Type.intType(), 2);
+        tree.put(new IntDataBox(2), new RecordId(2, (short) 2));
+        tree.put(new IntDataBox(5), new RecordId(5, (short) 5));
+        tree.put(new IntDataBox(4), new RecordId(4, (short) 4));
+        tree.put(new IntDataBox(1), new RecordId(1, (short) 1));
+        tree.put(new IntDataBox(3), new RecordId(3, (short) 3));
+
+        Iterator<RecordId> iter = tree.scanAll();
+        iter.next(); // RecordId(1, 1)
+        iter.next(); // RecordId(2, 2)
+        iter.next(); // RecordId(3, 3)
+        iter.next(); // RecordId(4, 4)
+        iter.next(); // RecordId(5, 5)
+        assert(!iter.hasNext());
+    }
+
+    @Test
+    public void testPutsAndScanGE() {
+        BPlusTree tree = getBPlusTree(Type.intType(), 2);
+        tree.put(new IntDataBox(2), new RecordId(2, (short) 2));
+        tree.put(new IntDataBox(5), new RecordId(5, (short) 5));
+        tree.put(new IntDataBox(4), new RecordId(4, (short) 4));
+        tree.put(new IntDataBox(1), new RecordId(1, (short) 1));
+        tree.put(new IntDataBox(3), new RecordId(3, (short) 3));
+
+        Iterator<RecordId> iter = tree.scanGreaterEqual(new IntDataBox(3));
+        iter.next(); // RecordId(3, 3)
+        iter.next(); // RecordId(4, 4)
+        iter.next(); // RecordId(5, 5)
+        assert(!iter.hasNext());
+    }
+
+    @Test(expected = BPlusTreeException.class)
+    public void testBulkLoadWithNonEmptyTree() {
+        BPlusTree tree = getBPlusTree(Type.intType(), 2);
+        tree.put(new IntDataBox(2), new RecordId(2, (short) 2));
+
+        assertEquals("((2 (2 2)))", tree.toSexp());
+
+        float fillFactor = 0.75f;
+        List<Pair<DataBox, RecordId>> data = new ArrayList<>();
+        for (int i = 3; i <= 11; ++i) {
+            data.add(new Pair<>(new IntDataBox(i), new RecordId(i, (short) i)));
+        }
+
+        // Root is Leaf Node
+        tree.bulkLoad(data.iterator(), fillFactor);
+
+        tree.put(new IntDataBox(5), new RecordId(5, (short) 5));
+        tree.put(new IntDataBox(4), new RecordId(4, (short) 4));
+        tree.put(new IntDataBox(1), new RecordId(1, (short) 1));
+        tree.put(new IntDataBox(3), new RecordId(3, (short) 3));
+
+        // Root is Inner Node
+        tree.bulkLoad(data.iterator(), fillFactor);
     }
 }

@@ -1,3 +1,5 @@
+// ** BPLUS TREE Constructor
+
 package edu.berkeley.cs186.database.index;
 
 import edu.berkeley.cs186.database.TransactionContext;
@@ -146,8 +148,8 @@ public class BPlusTree {
         LockUtil.ensureSufficientLockHeld(lockContext, LockType.NL);
 
         // TODO(proj2): implement
-
-        return Optional.empty();
+        LeafNode leaf = this.root.get(key);
+        return leaf.getKey(key);
     }
 
     /**
@@ -203,7 +205,8 @@ public class BPlusTree {
 
         // TODO(proj2): Return a BPlusTreeIterator.
 
-        return Collections.emptyIterator();
+        return new BPlusTreeIterator(this.root.getLeftmostLeaf());
+//        return Collections.emptyIterator();
     }
 
     /**
@@ -223,7 +226,7 @@ public class BPlusTree {
      *   iter.next(); // RecordId(4, 4)
      *   iter.next(); // RecordId(5, 5)
      *   iter.next(); // NoSuchElementException
-     *
+     *RecordId
      * Note that you CAN NOT materialize all record ids in memory and then
      * return an iterator over them. Your iterator must lazily scan over the
      * leaves of the B+ tree. Solutions that materialize all record ids in
@@ -235,8 +238,10 @@ public class BPlusTree {
         LockUtil.ensureSufficientLockHeld(lockContext, LockType.NL);
 
         // TODO(proj2): Return a BPlusTreeIterator.
+        LeafNode leaf = this.root.get(key);
 
-        return Collections.emptyIterator();
+        return new BPlusTreeIterator(leaf, InnerNode.numLessThan(key, leaf.getKeys()) - 1);
+//        return Collections.emptyIterator();
     }
 
     /**
@@ -258,7 +263,17 @@ public class BPlusTree {
         // Use the provided updateRoot() helper method to change
         // the tree's root if the old root splits.
 
-        return;
+        Optional<Pair<DataBox, Long>> pair = this.root.put(key, rid);
+        if (!pair.isPresent()) return;
+
+        List<DataBox> rootkeys = new ArrayList<>();
+        List<Long> rootchildren = new ArrayList<>();
+
+        rootchildren.add(this.metadata.getRootPageNum());
+        rootchildren.add(pair.get().getSecond());
+        rootkeys.add(pair.get().getFirst());
+        InnerNode root = new InnerNode(this.metadata, this.bufferManager, rootkeys, rootchildren, lockContext);
+        this.updateRoot(root);
     }
 
     /**
@@ -288,7 +303,22 @@ public class BPlusTree {
         // Note: You should NOT update the root variable directly.
         // Use the provided updateRoot() helper method to change
         // the tree's root if the old root splits.
+        if (!(this.root instanceof LeafNode) || ((LeafNode) this.root).getKeys().size() != 0) {
+            throw new BPlusTreeException("BPlusTree should be empty for bulk loading!");
+        }
+        while (data.hasNext()) {
+            Optional<Pair<DataBox, Long>> pair = this.root.bulkLoad(data, fillFactor);
+            if (pair.isPresent()) {
+                List<DataBox> rootkeys = new ArrayList<>();
+                List<Long> rootchildren = new ArrayList<>();
 
+                rootchildren.add(this.metadata.getRootPageNum());
+                rootchildren.add(pair.get().getSecond());
+                rootkeys.add(pair.get().getFirst());
+                InnerNode root = new InnerNode(this.metadata, this.bufferManager, rootkeys, rootchildren, lockContext);
+                this.updateRoot(root);
+            }
+        }
         return;
     }
 
@@ -309,7 +339,7 @@ public class BPlusTree {
         LockUtil.ensureSufficientLockHeld(lockContext, LockType.NL);
 
         // TODO(proj2): implement
-
+        this.root.remove(key);
         return;
     }
 
@@ -423,19 +453,49 @@ public class BPlusTree {
     // Iterator ////////////////////////////////////////////////////////////////
     private class BPlusTreeIterator implements Iterator<RecordId> {
         // TODO(proj2): Add whatever fields and constructors you want here.
+        LeafNode leaf;
+        int currslot;
+
+        public BPlusTreeIterator(LeafNode leaf) {
+            this.leaf = leaf;
+            this.currslot = -1;
+        }
+
+        public BPlusTreeIterator(LeafNode leaf, int currslot) {
+            this.leaf = leaf;
+            this.currslot = currslot;
+        }
 
         @Override
         public boolean hasNext() {
             // TODO(proj2): implement
+            if (currslot + 1 == this.leaf.getKeys().size() && !leaf.getRightSibling().isPresent()) {
+                return false;
+            }
+            if (currslot + 1 == this.leaf.getKeys().size()) {
+                leaf = leaf.getRightSibling().get();
+                while(leaf.getRightSibling().isPresent() && leaf.getKeys().size() == 0) {
+                    leaf = leaf.getRightSibling().get();
+                }
+                if (!leaf.getRightSibling().isPresent() && leaf.getKeys().size() == 0) return false;
+                currslot = -1;
+            }
 
-            return false;
+            return true;
         }
 
         @Override
         public RecordId next() {
             // TODO(proj2): implement
 
+            if (this.hasNext()) {
+                currslot++;
+                return leaf.getRids().get(currslot);
+            }
+
             throw new NoSuchElementException();
         }
+
+
     }
 }

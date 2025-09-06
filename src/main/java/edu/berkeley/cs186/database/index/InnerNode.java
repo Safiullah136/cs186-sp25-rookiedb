@@ -11,6 +11,7 @@ import edu.berkeley.cs186.database.table.RecordId;
 
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.Collections;
 
 /**
  * A inner node of a B+ tree. Every inner node in a B+ tree of order d stores
@@ -82,7 +83,10 @@ class InnerNode extends BPlusNode {
     public LeafNode get(DataBox key) {
         // TODO(proj2): implement
 
-        return null;
+        int index = InnerNode.numLessThanEqual(key, this.keys);
+        long pageNum = this.children.get(index);
+        return BPlusNode.fromBytes(metadata, bufferManager, treeContext, pageNum).get(key);
+//         return null;
     }
 
     // See BPlusNode.getLeftmostLeaf.
@@ -90,8 +94,9 @@ class InnerNode extends BPlusNode {
     public LeafNode getLeftmostLeaf() {
         assert(children.size() > 0);
         // TODO(proj2): implement
+        long pageNum = this.children.get(0);
+        return (LeafNode) BPlusNode.fromBytes(metadata, bufferManager, treeContext, pageNum).getLeftmostLeaf();
 
-        return null;
     }
 
     // See BPlusNode.put.
@@ -99,7 +104,32 @@ class InnerNode extends BPlusNode {
     public Optional<Pair<DataBox, Long>> put(DataBox key, RecordId rid) {
         // TODO(proj2): implement
 
-        return Optional.empty();
+        int order = this.metadata.getOrder();
+        int index = InnerNode.numLessThanEqual(key, this.keys);
+        long pageNum = this.children.get(index);
+        Optional<Pair<DataBox, Long>> pair = BPlusNode.fromBytes(metadata, bufferManager, treeContext, pageNum).put(key, rid);
+
+        if (!pair.isPresent()) return Optional.empty();
+
+        this.keys.add(index, pair.get().getFirst());
+        this.children.add(index + 1, pair.get().getSecond());
+
+        if (this.keys.size() == 2 * order + 1) {
+            List<DataBox> newkeys = new ArrayList<>();
+            List<Long> newchildren = new ArrayList<>();
+            newchildren.add(this.children.remove(order + 1));
+            for(int i = order + 1; i < 2 * order + 1; i++) {
+                newkeys.add(this.keys.remove(order + 1));
+                newchildren.add(this.children.remove(order + 1));
+            }
+            InnerNode newinner = new InnerNode(this.metadata, this.bufferManager, newkeys, newchildren, treeContext);
+            DataBox splitkey = this.keys.remove(order);
+            sync();
+            return Optional.of(new Pair<>(splitkey, newinner.page.getPageNum()));
+        } else {
+            sync();
+            return Optional.empty();
+        }
     }
 
     // See BPlusNode.bulkLoad.
@@ -107,7 +137,31 @@ class InnerNode extends BPlusNode {
     public Optional<Pair<DataBox, Long>> bulkLoad(Iterator<Pair<DataBox, RecordId>> data,
             float fillFactor) {
         // TODO(proj2): implement
+        int order = this.metadata.getOrder();
+        int counter = 0;
+        while (data.hasNext()) {
+            Optional<Pair<DataBox, Long>> pair = this.getChild(this.getChildren().size() - 1).bulkLoad(data, fillFactor);
+            if (pair.isPresent()) {
+                counter++;
+                this.keys.add(pair.get().getFirst());
+                this.children.add(pair.get().getSecond());
 
+                if (this.keys.size() == 2 * order + 1) {
+                    List<DataBox> newkeys = new ArrayList<>();
+                    List<Long> newchildren = new ArrayList<>();
+                    newchildren.add(this.children.remove(order + 1));
+                    for(int i = order + 1; i < 2 * order + 1; i++) {
+                        newkeys.add(this.keys.remove(order + 1));
+                        newchildren.add(this.children.remove(order + 1));
+                    }
+                    InnerNode newinner = new InnerNode(this.metadata, this.bufferManager, newkeys, newchildren, treeContext);
+                    DataBox splitkey = this.keys.remove(order);
+                    sync();
+                    return Optional.of(new Pair<>(splitkey, newinner.page.getPageNum()));
+                }
+            }
+        }
+        if(counter > 0) sync();
         return Optional.empty();
     }
 
@@ -115,8 +169,8 @@ class InnerNode extends BPlusNode {
     @Override
     public void remove(DataBox key) {
         // TODO(proj2): implement
-
-        return;
+        int index = InnerNode.numLessThanEqual(key, this.keys);
+        this.getChild(index).remove(key);
     }
 
     // Helpers /////////////////////////////////////////////////////////////////
@@ -130,7 +184,7 @@ class InnerNode extends BPlusNode {
         return BPlusNode.fromBytes(metadata, bufferManager, treeContext, pageNum);
     }
 
-    private void sync() {
+    private void sync() { // to seenumLessThan
         page.pin();
         try {
             Buffer b = page.getBuffer();
@@ -267,7 +321,7 @@ class InnerNode extends BPlusNode {
      *   "node0":f1 -> "node2";
      */
     @Override
-    public String toDot() {
+    public String toDot() {  // to read
         List<String> ss = new ArrayList<>();
         for (int i = 0; i < keys.size(); ++i) {
             ss.add(String.format("<f%d>", i));
@@ -294,7 +348,7 @@ class InnerNode extends BPlusNode {
 
     // Serialization ///////////////////////////////////////////////////////////
     @Override
-    public byte[] toBytes() {
+    public byte[] toBytes() { // **
         // When we serialize an inner node, we write:
         //
         //   a. the literal value 0 (1 byte) which indicates that this node is not
@@ -340,7 +394,7 @@ class InnerNode extends BPlusNode {
      * Loads an inner node from page `pageNum`.
      */
     public static InnerNode fromBytes(BPlusTreeMetadata metadata,
-                                      BufferManager bufferManager, LockContext treeContext, long pageNum) {
+                                      BufferManager bufferManager, LockContext treeContext, long pageNum) { // **
         Page page = bufferManager.fetchPage(treeContext, pageNum);
         Buffer buf = page.getBuffer();
 
